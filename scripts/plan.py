@@ -11,7 +11,7 @@ import urllib.request
 from packaging.requirements import Requirement
 from packaging.version import Version
 
-from github_api import GitHub
+from github_api import GitHub, bundle_complete
 
 
 def fetch(url):
@@ -146,8 +146,8 @@ def main():
     for row in rows:
         if not args.offline and row["tag"] not in completed:
             release = gh.release(row["tag"])
-            completed[row["tag"]] = {a["name"] for a in gh.assets(release)} if release else set()
-        if row["id"] + ".json" not in completed.get(row["tag"], set()):
+            completed[row["tag"]] = gh.assets(release) if release else []
+        if not bundle_complete(row, completed.get(row["tag"], [])):
             pending.append(row)
     total_pending = len(pending)
     pending = build_batch(pending)

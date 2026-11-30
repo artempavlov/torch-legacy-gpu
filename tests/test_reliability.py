@@ -10,9 +10,25 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build
 import plan
+from github_api import bundle_complete
 
 
 class ReliabilityTests(unittest.TestCase):
+    def test_only_uploaded_nonempty_three_wheel_bundles_are_complete(self):
+        spec = {'id': 'bundle', 'local': 'cu132.test.cp311'}
+        assets = [{'name': 'bundle.json', 'state': 'uploaded', 'size': 500}]
+        assets += [{'name': p + '-2.15.0+cu132.test.cp311-py3-none-any.whl', 'state': 'uploaded', 'size': 100}
+                   for p in ('torch', 'torchvision', 'torchaudio')]
+        self.assertTrue(bundle_complete(spec, assets))
+        for state in ('starter', 'open'):
+            incomplete = [dict(a) for a in assets]
+            incomplete[0]['state'] = state
+            self.assertFalse(bundle_complete(spec, incomplete))
+        self.assertFalse(bundle_complete(spec, assets[:-1]))
+        incomplete = [dict(a) for a in assets]
+        incomplete[-1]['size'] = 0
+        self.assertFalse(bundle_complete(spec, incomplete))
+
     def test_planner_can_read_draft_release_completion_markers(self):
         workflow = (ROOT / '.github/workflows/build.yml').read_text()
         planner = workflow.split('  plan:\n', 1)[1].split('  build:\n', 1)[0]

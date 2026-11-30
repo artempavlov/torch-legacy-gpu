@@ -129,6 +129,8 @@ old audio 0.6 Linux extension still requires system SoX (bundled by repair);
 - Successful bundles upload three repaired wheels followed by a JSON commit
   marker to a draft release. Only a complete lane/platform/Python group is
   published. Failures remain visible; drafts are not advertised as releases.
+  Completion requires all four assets to be nonempty and fully uploaded;
+  an open/starter asset from an interrupted upload does not count.
 - Reruns skip complete bundles and retry unfinished ones. Published assets are
   immutable; bump `revision` to change a published recipe. Old releases are not deleted.
 - GitHub's six-hour job limit, queue quotas, disk/RAM, cache eviction and the

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import urllib.error
 
-from github_api import GitHub
+from github_api import GitHub, bundle_complete
 
 
 def validate_bundle(spec, directory):
@@ -54,7 +54,7 @@ def publish_bundle(gh, spec, directory):
     files, manifest = validate_bundle(spec, directory)
     release = ensure_release(gh, spec)
     existing = {a["name"]: a for a in gh.assets(release)}
-    if manifest.name in existing:
+    if bundle_complete(spec, existing.values()):
         return
     if not release["draft"]:
         raise ValueError("Refusing to change an already published release; bump revision")
@@ -74,13 +74,13 @@ def finalize(gh, rows):
         release = gh.release(tag)
         if not release or not release["draft"]:
             continue
-        names = {a["name"] for a in gh.assets(release)}
-        required = {s["id"] + ".json" for s in specs}
-        if required <= names:
+        assets = gh.assets(release)
+        missing = [s["id"] for s in specs if not bundle_complete(s, assets)]
+        if not missing:
             gh.request(f"/repos/{gh.repository}/releases/{release['id']}", "PATCH", {"draft": False, "make_latest": "false"})
             print("Published", tag)
         else:
-            print("Still draft:", tag, "missing", len(required - names), "bundles")
+            print("Still draft:", tag, "missing", len(missing), "bundles")
 
 
 def main():

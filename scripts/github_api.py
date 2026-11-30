@@ -9,6 +9,18 @@ import urllib.request
 import http.client
 
 
+def bundle_complete(spec, assets):
+    # A failed final POST can leave an empty/open marker. Its filename alone
+    # is not a commit. Also refuse completion if a wheel was removed or its
+    # upload never finished. Never let a partial bundle become a public release.
+    names = {a["name"] for a in assets if a.get("state") == "uploaded" and a.get("size", 0) > 0}
+    if spec["id"] + ".json" not in names:
+        return False
+    local = "+" + spec["local"] + "-"
+    return all(any(n.startswith(package + "-") and local in n and n.endswith(".whl") for n in names)
+               for package in ("torch", "torchvision", "torchaudio"))
+
+
 class GitHub:
     def __init__(self, repository=None):
         self.repository = repository or os.environ.get("GITHUB_REPOSITORY")

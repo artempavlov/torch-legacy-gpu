@@ -166,10 +166,10 @@ class PublicationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
-        self.spec = {"id": "test-bundle", "fingerprint": "abc", "tag": "test-tag"}
+        self.spec = {"id": "test-bundle", "fingerprint": "abc", "tag": "test-tag", "local": "test"}
         wheels = []
         for package in ("torch", "torchvision", "torchaudio"):
-            path = self.directory / (package + "-1.0-py3-none-any.whl")
+            path = self.directory / (package + "-1.0+test-py3-none-any.whl")
             path.write_bytes(package.encode())
             wheels.append({"name": path.name, "size": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
         self.manifest = dict(self.spec, wheels=wheels, verification={"imports": True, "cpu_ops": True})
@@ -177,6 +177,10 @@ class PublicationTests(unittest.TestCase):
 
     def save(self):
         (self.directory / "test-bundle.json").write_text(json.dumps(self.manifest))
+
+    def uploaded_assets(self):
+        return [{"name": w["name"], "state": "uploaded", "size": w["size"]} for w in self.manifest["wheels"]] + [
+            {"name": "test-bundle.json", "state": "uploaded", "size": 500}]
 
     def test_complete_bundle(self):
         files, manifest = validate_bundle(self.spec, self.directory)
@@ -216,7 +220,7 @@ class PublicationTests(unittest.TestCase):
     def test_completed_bundle_is_not_overwritten(self):
         gh = Mock(repository="test/repo")
         gh.release.return_value = {"id": 1, "draft": False}
-        gh.assets.return_value = [{"name": "test-bundle.json"}]
+        gh.assets.return_value = self.uploaded_assets()
         publish_bundle(gh, self.spec, self.directory)
         gh.upload.assert_not_called()
 
@@ -230,10 +234,26 @@ class PublicationTests(unittest.TestCase):
     def test_complete_release_is_published(self):
         gh = Mock(repository="test/repo")
         gh.release.return_value = {"id": 1, "draft": True}
-        gh.assets.return_value = [{"name": "test-bundle.json"}]
+        gh.assets.return_value = self.uploaded_assets()
         finalize(gh, [self.spec])
         self.assertEqual(gh.request.call_args.args[1], "PATCH")
         self.assertFalse(gh.request.call_args.args[2]["draft"])
+
+    def test_open_commit_marker_cannot_publish_a_release(self):
+        gh = Mock(repository="test/repo")
+        gh.release.return_value = {"id": 1, "draft": True}
+        assets = self.uploaded_assets()
+        assets[-1]["state"] = "open"
+        gh.assets.return_value = assets
+        finalize(gh, [self.spec])
+        gh.request.assert_not_called()
+
+    def test_uploaded_marker_without_all_wheels_cannot_publish_a_release(self):
+        gh = Mock(repository="test/repo")
+        gh.release.return_value = {"id": 1, "draft": True}
+        gh.assets.return_value = self.uploaded_assets()[1:]
+        finalize(gh, [self.spec])
+        gh.request.assert_not_called()
 
 
 class BuildCompatibilityTests(unittest.TestCase):

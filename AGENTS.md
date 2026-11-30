@@ -103,3 +103,6 @@ process group before cache archiving. Keep the outer Docker cleanup trap and
 Do not use GitHub cache for CUDA installers: reserve it for compiler objects.
 The manual Check automation dispatch also compiles a Windows/CUDA 13 CCCL probe;
 normal push checks run the faster native Windows/free-threaded Python ABI probe.
+Planning, publication and finalization share bundle_complete: require a nonempty
+uploaded marker plus three nonempty uploaded wheels with the exact local build
+label. An open/starter marker left by a failed POST is not a completed bundle.
