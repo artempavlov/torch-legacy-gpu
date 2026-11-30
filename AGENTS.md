@@ -23,6 +23,10 @@ after `windows_deadline.py` stops only its child process tree at 300 minutes.
 Do not rely on the 360-minute job timeout: it prevents safe cache persistence.
 CI checks real MSVC cache hits and Windows tree termination; manual CUDA CI also
 checks a real NVCC cache hit. Linux cold-cache timeouts are not warm-cache proof.
+Never set MSVC `CL`/`_CL_` when using ccache: it rejects those variables.
+Pass CUDA 13's `/Zc:preprocessor` through CFLAGS/CXXFLAGS and NVCC_APPEND_FLAGS.
+Native tests must configure, link and execute a CMake try_run, not just compile
+one object: compile-only probes missed this incompatibility.
 
 Bootstrap regressions: keep `core.longpaths=true` on both source clone and
 recursive submodule commands (Windows FlashAttention paths); install `libxml2`

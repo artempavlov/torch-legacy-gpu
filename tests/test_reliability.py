@@ -143,11 +143,18 @@ endif()
                 build.patch_audio_free_threaded(source)
 
     def test_cuda13_windows_uses_conforming_host_preprocessor(self):
-        with patch.object(build.sys, 'platform', 'win32'), patch.dict(os.environ, {'CL': '/existing'}, clear=True):
+        with patch.object(build.sys, 'platform', 'win32'), patch.dict(os.environ, {'CXXFLAGS': '/existing'}, clear=True):
             env = build.windows_compiler_environment({'cuda': '13.2.0'})
-        self.assertIn('/Zc:preprocessor', env['CL'])
-        self.assertIn('/existing', env['CL'])
+        self.assertNotIn('CL', env)
+        self.assertIn('/Zc:preprocessor', env['CFLAGS'])
+        self.assertIn('/Zc:preprocessor', env['CXXFLAGS'])
+        self.assertIn('/existing', env['CXXFLAGS'])
         self.assertIn('-Xcompiler=/Zc:preprocessor', env['NVCC_APPEND_FLAGS'])
+
+    def test_cached_windows_build_does_not_silently_drop_implicit_flags(self):
+        with patch.object(build.sys, 'platform', 'win32'), patch.dict(os.environ, {'CL': '/custom'}):
+            with self.assertRaisesRegex(RuntimeError, 'CL/_CL_'):
+                build.windows_compiler_environment({'cuda': '13.2.0'})
 
     def test_legacy_cuda_does_not_receive_new_compiler_flags(self):
         with patch.object(build.sys, 'platform', 'win32'):

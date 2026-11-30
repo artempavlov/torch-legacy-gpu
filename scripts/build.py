@@ -104,12 +104,15 @@ def compiler_cache_environment():
 def windows_compiler_environment(spec):
     if sys.platform != "win32" or int(spec["cuda"].split(".")[0]) < 13:
         return {}
-    # CCCL 3 / CUDA 13 rejects MSVC's traditional preprocessor. CL applies to
-    # plain C++ too; NVCC_APPEND_FLAGS explicitly forwards it to CUDA's host
-    # compilation (including setuptools CUDAExtension in newer torchaudio).
-    return {"CL": (os.environ.get("CL", "") + " /Zc:preprocessor").strip(),
+    # ccache rejects CL/_CL_. CMake consumes CFLAGS/CXXFLAGS explicitly instead;
+    # NVCC also needs the host flag for setuptools CUDAExtension in torchaudio.
+    # Never silently discard inherited implicit compiler arguments.
+    if any(os.environ.get(key) for key in ("CL", "_CL_")):
+        raise RuntimeError("Move CL/_CL_ compiler arguments to explicit CFLAGS/CXXFLAGS before cached builds")
+    return {"CFLAGS": (os.environ.get("CFLAGS", "") + " /Zc:preprocessor").strip(),
+            "CXXFLAGS": (os.environ.get("CXXFLAGS", "") + " /Zc:preprocessor").strip(),
             "NVCC_APPEND_FLAGS": (os.environ.get("NVCC_APPEND_FLAGS", "") +
-                                  " -Xcompiler=/Zc:preprocessor").strip()}
+                                   " -Xcompiler=/Zc:preprocessor").strip()}
 
 
 def modern_torch_wheel(source, raw, env):
