@@ -76,6 +76,31 @@ class ReliabilityTests(unittest.TestCase):
         self.assertIn('docker run --rm --init --name "$BUILD_CONTAINER"', workflow)
         self.assertIn('docker rm --force "$BUILD_CONTAINER"', workflow)
 
+    def test_cuda_installers_do_not_compete_with_compiler_cache_storage(self):
+        for name in ('build.yml', 'check.yml'):
+            workflow = (ROOT / '.github/workflows' / name).read_text()
+            installer = workflow.split('uses: Jimver/cuda-toolkit@', 1)[1].split('\n      -', 1)[0]
+            self.assertIn("use-github-cache: 'false'", installer)
+
+    @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('LEGACY_TEST_CUDA13') == '1',
+                         'opt-in native Windows/CUDA 13 compiler probe')
+    def test_windows_cuda13_really_compiles_cccl_with_the_host_preprocessor(self):
+        cuda = Path(os.environ['CUDA_PATH'])
+        (ROOT / '.tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp') as directory:
+            root = Path(directory)
+            source = root / 'probe.cu'
+            source.write_text('#include <cuda/std/type_traits>\n'
+                              'static_assert(cuda::std::is_integral<int>::value);\n'
+                              '__global__ void probe(int *p) { *p = 1; }\n')
+            env = os.environ.copy()
+            env.update(build.windows_compiler_environment({'cuda': '13.2.0'}))
+            subprocess.check_call([str(cuda / 'bin/nvcc.exe'), '-std=c++20', '-arch=sm_75',
+                                   '-I' + str(cuda / 'include/cccl'), '-c', str(source),
+                                   '-o', str(root / 'probe.obj')], env=env)
+            self.assertGreater((root / 'probe.obj').stat().st_size, 0)
+            print('WINDOWS_CUDA13_CCCL_COMPILE_OK', flush=True)
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows free-threaded native ABI probe')
     def test_windows_free_threaded_cmake_links_and_imports_the_target_abi(self):
         import sysconfig

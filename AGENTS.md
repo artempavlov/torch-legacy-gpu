@@ -100,3 +100,6 @@ using these exact CMake settings; a mocked command alone is not ABI evidence.
 Linux's controlled timeout runs inside the container and stops the compiler
 process group before cache archiving. Keep the outer Docker cleanup trap and
 --init as well: killing only the CLI can leave compilers running in the container.
+Do not use GitHub cache for CUDA installers: reserve it for compiler objects.
+The manual Check automation dispatch also compiles a Windows/CUDA 13 CCCL probe;
+normal push checks run the faster native Windows/free-threaded Python ABI probe.

@@ -154,6 +154,7 @@ jobs:
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: ${{ matrix.cuda }}
+          use-github-cache: 'false'
           log-file-suffix: ${{ matrix.id }}.txt
       - uses: actions/setup-python@v5
         if: runner.os == 'Windows'
