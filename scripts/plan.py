@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import urllib.request
 
 from packaging.requirements import Requirement
@@ -88,6 +89,13 @@ def matrix_rows(config, releases, documents, domains):
     return rows
 
 
+def build_batch(rows):
+    # A 226-job wave evicts its own compiler caches from GitHub's repository
+    # cache budget before the next attempt. Drain four bundles at a time, in
+    # stable order, so a timed-out compile can reuse its previous objects.
+    return rows[:4]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--torch", default="")
@@ -141,9 +149,14 @@ def main():
             completed[row["tag"]] = {a["name"] for a in gh.assets(release)} if release else set()
         if row["id"] + ".json" not in completed.get(row["tag"], set()):
             pending.append(row)
-    if len(pending) > 256:
-        # Drain a backlog over subsequent runs, never exceed the Actions limit.
-        pending = pending[:256]
+    total_pending = len(pending)
+    pending = build_batch(pending)
+    summary = (f"Catalog: {len(rows)} bundles; complete: {len(rows) - total_pending}; "
+               f"pending: {total_pending}; scheduled this run: {len(pending)}.\n")
+    print(summary, file=sys.stderr)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+            output.write(summary)
     Path("plan.json").write_text(json.dumps({"include": pending}, indent=2) + "\n")
     print(json.dumps({"include": pending}))
     if os.environ.get("GITHUB_OUTPUT"):

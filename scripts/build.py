@@ -79,6 +79,43 @@ def patch_windows_sdk(source):
     path.write_text(text.replace(old, "if(MSVC)\n  add_definitions(-D_UCRT_LEGACY_INFINITY)\n  foreach(flag_var "))
 
 
+def patch_audio_free_threaded(source):
+    # Audio 2.7 asks FindPython3 for ANY GIL ABI and, on Windows, links
+    # python313.lib even when running python313t. That loads a second Python
+    # runtime and crashes in PyInit__torchaudio. Require the actual target ABI.
+    path = source / "cmake/TorchAudioHelper.cmake"
+    text = path.read_text()
+    old = 'set (Python3_FIND_ABI "ANY" "ANY" "ANY" "ANY")'
+    if text.count(old) != 1:
+        raise RuntimeError("Free-threaded audio ABI patch no longer applies cleanly")
+    # Windows pyconfig.h does not define Py_GIL_DISABLED automatically.
+    # Match the free-threaded object layout as well as the import library.
+    path.write_text(text.replace(old, 'set (Python3_FIND_ABI "ANY" "ANY" "ANY" "ON")\n'
+                                 '    add_compile_definitions(Py_GIL_DISABLED=1)'))
+
+
+def windows_compiler_environment(spec):
+    if sys.platform != "win32" or int(spec["cuda"].split(".")[0]) < 13:
+        return {}
+    # CCCL 3 / CUDA 13 rejects MSVC's traditional preprocessor. CL applies to
+    # plain C++ too; NVCC_APPEND_FLAGS explicitly forwards it to CUDA's host
+    # compilation (including setuptools CUDAExtension in newer torchaudio).
+    return {"CL": (os.environ.get("CL", "") + " /Zc:preprocessor").strip(),
+            "NVCC_APPEND_FLAGS": (os.environ.get("NVCC_APPEND_FLAGS", "") +
+                                  " -Xcompiler=/Zc:preprocessor").strip()}
+
+
+def modern_torch_wheel(source, raw, env):
+    # Use the upstream declared backend requirements in this target venv.
+    # Temporary PEP 517 environments change include/tool paths between retries,
+    # defeating compiler-cache reuse; their Python also cannot run the target
+    # venv's Python-based cmake launcher reliably.
+    import tomllib  # Modern torch requires >=3.11; old lanes never enter here.
+    requirements = tomllib.loads((source / "pyproject.toml").read_text())["build-system"]["requires"]
+    pip("install", "--prefer-binary", *requirements)
+    pip("wheel", "--verbose", "--no-build-isolation", "--no-deps", "--wheel-dir", raw, source, env=env)
+
+
 def metadata(path):
     with zipfile.ZipFile(str(path)) as archive:
         name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
@@ -219,6 +256,7 @@ def main():
     env = os.environ.copy()
     env.update(cpu_build_environment())
     env.update(compiler_parallelism(spec))
+    env.update(windows_compiler_environment(spec))
     env.update({"CUDA_HOME": str(cuda), "CUDA_PATH": str(cuda),
                 # Also applies to pip's isolated PEP 517 build environment.
                 "PIP_PREFER_BINARY": "1",
@@ -258,6 +296,7 @@ def main():
         # Ubuntu ships older patchelf than current auditwheel accepts.
         pip("install", "auditwheel", "patchelf>=0.14.5")
     sources = {}
+    source_patches = []
     wheels = []
     env.update(torch_version_environment(spec))
     torch_version = env["PYTORCH_BUILD_VERSION"]
@@ -266,8 +305,13 @@ def main():
         sources[repository] = checkout(repository, version, source)
         if package == "torch" and spec["name"] == "kepler30":
             patch_sm30(source)
+            source_patches.append("cpp_extension sm_30 allowlist")
             if sys.platform == "win32":
                 patch_windows_sdk(source)
+                source_patches.append("upstream 409efeb Windows SDK compatibility")
+        if package == "torchaudio" and spec["name"] == "kepler" and sys.platform == "win32" and sysconfig.get_config_var("Py_GIL_DISABLED"):
+            patch_audio_free_threaded(source)
+            source_patches.append("torchaudio FindPython3 requires free-threaded ABI")
         env["BUILD_VERSION"] = version + "+" + spec["local"]
         raw = work / (package + "-wheels")
         raw.mkdir(exist_ok=True)
@@ -278,7 +322,7 @@ def main():
         if modern_backend:
             # Otherwise pip hides the compiler's progress until completion,
             # leaving only "still running" if the hosted job times out.
-            pip("wheel", "--verbose", "--no-deps", "--wheel-dir", raw, source, env=env)
+            modern_torch_wheel(source, raw, env)
         else:
             legacy_windows = package == "torch" and spec["name"] == "kepler30" and sys.platform == "win32"
             build_command = run_cuda102_windows_build if legacy_windows else run
@@ -316,7 +360,7 @@ def main():
     manifest = dict(spec, sources=sources, verification=json.loads((out / "smoke.json").read_text()),
                     wheels=[{"name": w.name, "sha256": hashlib.sha256(w.read_bytes()).hexdigest(), "size": w.stat().st_size} for w in wheels],
                     disabled_features=["cuDNN", "distributed/NCCL", "FlashAttention", "memory-efficient attention", "cuSPARSELt", "cuFile", "Kineto", "MKLDNN", "NNPACK", "FFmpeg", "SoX", "Kaldi", "NVJPEG"],
-                     source_patch=("cpp_extension sm_30 allowlist" + ("; upstream 409efeb Windows SDK compatibility" if sys.platform == "win32" else "")) if spec["name"] == "kepler30" else None)
+                     source_patch="; ".join(source_patches) or None)
     (out / "smoke.json").unlink()
     (out / (spec["id"] + ".json")).write_text(json.dumps(manifest, indent=2) + "\n")
 

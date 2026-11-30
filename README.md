@@ -94,6 +94,12 @@ On Windows it also gets the SDK compatibility define from upstream
 [409efeb](https://github.com/pytorch/pytorch/commit/409efebab8718a7bfc714ab3787e5a8689289697)
 to fix the newer SDK's `INFINITY` macro with old NVCC. Both edits are recorded
 in the bundle manifest. CUDA API/compiler checks and kernels are not patched away.
+Windows/free-threaded torchaudio 2.7 also gets a checked CMake correction:
+require the free-threaded Python import library and define `Py_GIL_DISABLED`.
+The original `ANY` ABI search can select `python313.lib` instead of
+`python313t.lib` and crash during import. This edit is recorded in its manifest.
+CUDA 13 on Windows uses MSVC's conforming preprocessor, including NVCC host
+compilation, as required by CCCL.
 
 For legacy coverage and hosted-runner resource limits these are **reduced-feature
 builds**, not replacements for every feature of official PyTorch wheels.
@@ -110,10 +116,16 @@ old audio 0.6 Linux extension still requires system SoX (bundled by repair);
 - Scheduled runs and pushes to build automation discover pending bundles.
   Manual dispatch accepts a stable `torch` version and/or exact `only` bundle ID.
   Download the `plan` artifact to find IDs and the full intended matrix.
+- Each run drains at most four unfinished bundles, in stable order. This bounds
+  the active compiler-cache working set instead of cycling through hundreds of
+  cold builds and evicting the caches needed by the next attempt. A backlog can
+  take multiple scheduled runs; an unfinished build is not a successful wheel.
 - Compilation uses one concurrent compiler process for CUDA 13, at most two
   for older toolkits. CUDA 13 targets have separate wheels to reduce compiler
   memory and wheel size. Linux ccache is saved
   even after a controlled timeout where possible; cache retention is not guaranteed.
+  Modern PyTorch uses its declared PEP 517 requirements in the target venv,
+  without temporary build isolation, to keep compiler/include paths stable.
 - Successful bundles upload three repaired wheels followed by a JSON commit
   marker to a draft release. Only a complete lane/platform/Python group is
   published. Failures remain visible; drafts are not advertised as releases.
@@ -125,8 +137,10 @@ old audio 0.6 Linux extension still requires system SoX (bundled by repair);
   CPU-only or incomplete wheels. A compatible paid/self-hosted runner may be
   necessary in the future; none is configured or charged by this project.
 
-The planner has read-only permissions. Only build publication/finalization can
-write releases. No personal access token, external storage or PyPI credentials
+The planner needs `contents: write` **to read draft releases**: GitHub hides
+drafts from read-only tokens, which otherwise causes completed bundles to be
+rebuilt. It does not modify releases. The write token is never passed to source
+builds. No personal access token, external storage or PyPI credentials
 are needed. Pull requests run checks only, not privileged release builds.
 
 ## Develop

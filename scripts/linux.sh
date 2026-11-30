@@ -41,6 +41,6 @@ export CCACHE_MAXSIZE=2G
 export CCACHE_BASEDIR=/workspace
 export CCACHE_NOHASHDIR=true
 ccache --zero-stats
+trap 'ccache --show-stats' EXIT
 cd /workspace
 python scripts/build.py --spec spec.json --output dist
-ccache --show-stats

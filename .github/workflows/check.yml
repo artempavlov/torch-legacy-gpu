@@ -16,3 +16,15 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: python scripts/plan.py --offline
       - uses: docker://rhysd/actionlint:1.7.12
+  windows-abi:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13t'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: python -m pip install -r requirements.txt 'cmake>=3.30,<4' ninja
+      - run: python -m unittest discover -s tests -p test_reliability.py -v

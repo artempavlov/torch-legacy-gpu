@@ -84,3 +84,16 @@ Do not merge them back into a multi-architecture wheel: RowwiseScaledMM.cu's
 NVCC process was killed with code 137 on ARM, and combined x86 builds timed out.
 Preserve the union of targets/platforms and immutable older lane fingerprints.
 Upstream adds specialized variants (90a/100a/etc.); do not patch kernels away.
+Planning requires contents:write: GitHub hides draft completion markers from
+read-only tokens. Never restore read-only planning without a different verified
+completion store. Each run drains four pending bundles in stable order; a giant
+matrix evicts its own compiler caches before retries and repeatedly times out.
+Modern torch installs its own pyproject build-system.requires and builds without
+temporary PEP 517 isolation, keeping target tools/include paths cacheable.
+Windows CUDA 13 uses /Zc:preprocessor via CL and NVCC_APPEND_FLAGS; preserve
+existing flags and do not apply the new toolchain option to CUDA 10.2.
+Windows/free-threaded audio 2.7 must select Python3_FIND_ABI's gil_disabled=ON
+and define Py_GIL_DISABLED=1. ANY selects python313.lib instead of python313t.lib;
+Windows pyconfig.h also does not define the object ABI automatically. Record
+this narrow source patch. The Windows CI probe compiles/imports a native module
+using these exact CMake settings; a mocked command alone is not ABI evidence.
