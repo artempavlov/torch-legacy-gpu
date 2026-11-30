@@ -15,6 +15,38 @@ from github_api import bundle_complete
 
 
 class ReliabilityTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', 'native Windows CMake try_run probe')
+    def test_native_windows_cached_cmake_try_run_links_and_runs(self):
+        (ROOT / '.tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp') as directory:
+            work = Path(directory)
+            env = os.environ.copy()
+            env.update(build.compiler_cache_environment())
+            env.update(build.windows_compiler_environment({'cuda': '13.2.0'}))
+            env['CCACHE_DIR'] = str(work / 'cache')
+            env['CCACHE_LOGFILE'] = str(work / 'ccache.log')
+            cuda = bool(os.environ.get('LEGACY_TEST_CUDA13'))
+            (work / 'probe.cc').write_text('#include <cstdio>\n' + ('#include <cuda.h>\n' if cuda else '') + 'int main() { printf("probe-ok"); return 0; }\n')
+            (work / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.30)
+cmake_policy(SET CMP0141 NEW)
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+project(probe LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+string(APPEND CMAKE_CXX_FLAGS " /bigobj /FS")
+''' + ('''find_package(CUDAToolkit REQUIRED)
+set(extra CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CUDAToolkit_INCLUDE_DIRS}" LINK_LIBRARIES CUDA::cudart_static)
+''' if cuda else 'set(extra)\n') + '''try_run(result compiled "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/probe.cc"
+  ${extra} RUN_OUTPUT_VARIABLE output COMPILE_OUTPUT_VARIABLE log)
+if(NOT compiled OR NOT result EQUAL 0 OR NOT output STREQUAL "probe-ok")
+  message(FATAL_ERROR "try_run failed: ${compiled} / ${result} / ${output} / ${log}")
+endif()
+''')
+            try:
+                subprocess.check_call(['cmake', '-S', str(work), '-B', str(work / 'build'), '-G', 'Ninja'], env=env)
+            finally:
+                if (work / 'ccache.log').exists():
+                    print((work / 'ccache.log').read_text(errors='replace'), flush=True)
+
     @unittest.skipUnless(sys.platform == 'win32', 'native Windows compiler probe')
     def test_native_windows_compiler_cache_reuses_object(self):
         (ROOT / '.tmp').mkdir(exist_ok=True)
