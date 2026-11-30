@@ -17,6 +17,13 @@ hardware support from successful compilation alone. Never publish an incomplete
 bundle, silently downgrade a source version, or replace an official NVIDIA driver.
 Changes to wheel contents/configuration require a revision bump after publication.
 
+Windows CUDA 13 builds also need resumable compiler caching: install the pinned
+official ccache archive, enable all CMake language launchers, and save the cache
+after `windows_deadline.py` stops only its child process tree at 300 minutes.
+Do not rely on the 360-minute job timeout: it prevents safe cache persistence.
+CI checks real MSVC cache hits and Windows tree termination; manual CUDA CI also
+checks a real NVCC cache hit. Linux cold-cache timeouts are not warm-cache proof.
+
 Bootstrap regressions: keep `core.longpaths=true` on both source clone and
 recursive submodule commands (Windows FlashAttention paths); install `libxml2`
 before running the CUDA 10.2 installer. Prefer compatible binary dependencies,

@@ -160,9 +160,29 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: ${{ matrix.python }}
+      - name: Install Windows compiler cache
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install_windows_ccache.ps1
+      - name: Restore Windows compiler cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/ccache
+          key: ${{ matrix.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ matrix.id }}-
       - name: Build Windows wheels with official source entrypoints
         if: runner.os == 'Windows'
-        run: python scripts/build.py --spec spec.json --output dist
+        run: python scripts/windows_deadline.py --spec spec.json --output dist
+      - name: Windows compiler cache statistics
+        if: always() && runner.os == 'Windows'
+        run: ccache --show-stats
+      - name: Save Windows compiler cache
+        if: always() && runner.os == 'Windows'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/ccache
+          key: ${{ matrix.id }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Use control-plane Python for publication
         uses: actions/setup-python@v5
         with:

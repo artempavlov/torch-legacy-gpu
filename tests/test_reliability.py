@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import subprocess
+import re
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,57 @@ from github_api import bundle_complete
 
 
 class ReliabilityTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', 'native Windows compiler probe')
+    def test_native_windows_compiler_cache_reuses_object(self):
+        (ROOT / '.tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp') as directory:
+            work = Path(directory)
+            env = os.environ.copy()
+            env['CCACHE_DIR'] = str(work / 'cache')
+            env['CCACHE_COMPILERCHECK'] = 'content'
+            if os.environ.get('LEGACY_TEST_CUDA13'):
+                source = work / 'probe.cu'
+                source.write_text('#include <cuda/std/type_traits>\n__global__ void probe() {}\n')
+                env.update(build.windows_compiler_environment({'cuda': '13.2.0'}))
+                command = ['ccache', 'nvcc', '-std=c++20', '-arch=sm_75', '-c', str(source), '-o', str(work / 'probe.obj')]
+            else:
+                source = work / 'probe.cpp'
+                source.write_text('int probe() { return 42; }\n')
+                command = ['ccache', 'cl', '/nologo', '/c', str(source), '/Fo' + str(work / 'probe.obj')]
+            subprocess.check_call(command, env=env)
+            (work / 'probe.obj').unlink()
+            subprocess.check_call(command, env=env)
+            self.assertGreater((work / 'probe.obj').stat().st_size, 0)
+            stats = subprocess.check_output(['ccache', '--show-stats'], env=env, text=True)
+            print(stats, flush=True)
+            self.assertGreaterEqual(int(re.search(r'Hits:\s+(\d+)', stats).group(1)), 1)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'native Windows process tree probe')
+    def test_native_windows_deadline_stops_child(self):
+        import windows_deadline
+        self.assertEqual(windows_deadline.execute([sys.executable, '-c', 'import time; time.sleep(120)'], 0.5), 124)
+
+    def test_windows_uses_the_same_compiler_cache_launchers(self):
+        with patch.object(build.shutil, 'which', return_value='ccache.exe'):
+            env = build.compiler_cache_environment()
+        for language in ('C', 'CXX', 'CUDA'):
+            self.assertEqual(env['CMAKE_' + language + '_COMPILER_LAUNCHER'], 'ccache')
+
+    def test_windows_deadline_kills_tree_before_returning_for_cache_save(self):
+        import windows_deadline
+        with patch.object(windows_deadline.subprocess, 'Popen') as popen, patch.object(windows_deadline.subprocess, 'run') as run:
+            popen.return_value.pid = 123
+            popen.return_value.wait.side_effect = [subprocess.TimeoutExpired('build', 1), 1]
+            run.return_value.returncode = 0
+            self.assertEqual(windows_deadline.execute(['build'], 1), 124)
+            run.assert_called_once_with(['taskkill', '/PID', '123', '/T', '/F'], check=False)
+
+    def test_windows_compiler_cache_is_saved_before_job_timeout(self):
+        workflow = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn('python scripts/windows_deadline.py', workflow)
+        self.assertIn('Install Windows compiler cache', workflow)
+        self.assertIn('Save Windows compiler cache', workflow)
+
     def test_only_uploaded_nonempty_three_wheel_bundles_are_complete(self):
         spec = {'id': 'bundle', 'local': 'cu132.test.cp311'}
         assets = [{'name': 'bundle.json', 'state': 'uploaded', 'size': 500}]

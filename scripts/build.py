@@ -94,6 +94,13 @@ def patch_audio_free_threaded(source):
                                  '    add_compile_definitions(Py_GIL_DISABLED=1)'))
 
 
+def compiler_cache_environment():
+    if not shutil.which("ccache"):
+        return {}
+    return {"CMAKE_" + language + "_COMPILER_LAUNCHER": "ccache"
+            for language in ("C", "CXX", "CUDA")}
+
+
 def windows_compiler_environment(spec):
     if sys.platform != "win32" or int(spec["cuda"].split(".")[0]) < 13:
         return {}
@@ -257,6 +264,7 @@ def main():
     env.update(cpu_build_environment())
     env.update(compiler_parallelism(spec))
     env.update(windows_compiler_environment(spec))
+    env.update(compiler_cache_environment())
     env.update({"CUDA_HOME": str(cuda), "CUDA_PATH": str(cuda),
                 # Also applies to pip's isolated PEP 517 build environment.
                 "PIP_PREFER_BINARY": "1",
@@ -275,10 +283,6 @@ def main():
         env.update({"USE_FBGEMM": "0", "USE_QNNPACK": "0", "USE_PYTORCH_QNNPACK": "0", "USE_XNNPACK": "0", "USE_NUMPY": "1"})
     if sys.platform != "win32":
         env["LD_LIBRARY_PATH"] = str(cuda / "lib64") + ":" + env.get("LD_LIBRARY_PATH", "")
-        if shutil.which("ccache"):
-            env["CMAKE_C_COMPILER_LAUNCHER"] = "ccache"
-            env["CMAKE_CXX_COMPILER_LAUNCHER"] = "ccache"
-            env["CMAKE_CUDA_COMPILER_LAUNCHER"] = "ccache"
     pyminor = sys.version_info.minor
     if pyminor <= 8:
         pip("install", "--prefer-binary", "setuptools<60", "wheel<0.38", "cmake<3.20", "ninja", "numpy<1.20", "pyyaml<6", "typing_extensions", "cffi", "future", "six", "requests", "pillow<10")
