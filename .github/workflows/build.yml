@@ -94,12 +94,14 @@ jobs:
         env:
           CUDA_IMAGE: ${{ matrix.image }}
           PYTHON_VERSION: ${{ matrix.python }}
+          BUILD_CONTAINER: cuda-build-${{ github.run_id }}-${{ strategy.job-index }}
         run: |
           mkdir -p .tmp
           image="$CUDA_IMAGE"
           if [[ "$image" != *:* ]]; then image="nvidia/cuda:$image"; fi
+          trap 'docker rm --force "$BUILD_CONTAINER" >/dev/null 2>&1 || true' EXIT
           # Leave time to persist diagnostics/cache before the 6h hosted limit.
-          timeout --signal=TERM --kill-after=120s 320m docker run --rm \
+          timeout --signal=TERM --kill-after=120s 320m docker run --rm --init --name "$BUILD_CONTAINER" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace" \
             --workdir /workspace --env PYTHON_VERSION \
             "$image" bash scripts/linux.sh

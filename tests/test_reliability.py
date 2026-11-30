@@ -69,6 +69,13 @@ class ReliabilityTests(unittest.TestCase):
         script = (ROOT / 'scripts/linux.sh').read_text()
         self.assertIn("trap 'ccache --show-stats' EXIT", script)
 
+    def test_linux_timeout_stops_compilers_before_cache_archiving(self):
+        script = (ROOT / 'scripts/linux.sh').read_text()
+        self.assertIn('timeout --signal=TERM --kill-after=30s 300m python scripts/build.py', script)
+        workflow = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn('docker run --rm --init --name "$BUILD_CONTAINER"', workflow)
+        self.assertIn('docker rm --force "$BUILD_CONTAINER"', workflow)
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows free-threaded native ABI probe')
     def test_windows_free_threaded_cmake_links_and_imports_the_target_abi(self):
         import sysconfig
@@ -98,7 +105,7 @@ class ReliabilityTests(unittest.TestCase):
                 '  if (m) PyUnstable_Module_SetGIL(m, Py_MOD_GIL_NOT_USED);\n'
                 '  return m;\n}\n')
             subprocess.check_call([sys.executable, '-m', 'cmake', '-S', str(root), '-B', str(root / 'out'),
-                                   '-G', 'Ninja', '-DPython3_ROOT_DIR=' + sys.base_prefix])
+                                   '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DPython3_ROOT_DIR=' + sys.base_prefix])
             library = (root / 'out/python-library.txt').read_text().lower()
             self.assertTrue(library.endswith('python313t.lib'), library)
             subprocess.check_call([sys.executable, '-m', 'cmake', '--build', str(root / 'out')])

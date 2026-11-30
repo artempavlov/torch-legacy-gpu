@@ -97,3 +97,6 @@ and define Py_GIL_DISABLED=1. ANY selects python313.lib instead of python313t.li
 Windows pyconfig.h also does not define the object ABI automatically. Record
 this narrow source patch. The Windows CI probe compiles/imports a native module
 using these exact CMake settings; a mocked command alone is not ABI evidence.
+Linux's controlled timeout runs inside the container and stops the compiler
+process group before cache archiving. Keep the outer Docker cleanup trap and
+--init as well: killing only the CLI can leave compilers running in the container.

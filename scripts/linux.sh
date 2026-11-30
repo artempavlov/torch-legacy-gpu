@@ -43,4 +43,7 @@ export CCACHE_NOHASHDIR=true
 ccache --zero-stats
 trap 'ccache --show-stats' EXIT
 cd /workspace
-python scripts/build.py --spec spec.json --output dist
+# Terminate the compiler process group inside the container, before Docker's
+# outer deadline. Otherwise killing only the Docker CLI can leave compilers
+# writing cache files while the following workflow step starts archiving them.
+timeout --signal=TERM --kill-after=30s 300m python scripts/build.py --spec spec.json --output dist
