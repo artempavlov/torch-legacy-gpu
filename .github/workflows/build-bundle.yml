@@ -1,0 +1,21 @@
+name: Bundle stages
+on:
+  workflow_call:
+    inputs:
+      spec:
+        required: true
+        type: string
+jobs:
+  torch:
+    if: '!fromJSON(inputs.spec)._execution.core_ready'
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      spec: ${{ inputs.spec }}
+      stage: torch
+  companions:
+    needs: torch
+    if: always() && (needs.torch.result == 'success' || needs.torch.result == 'skipped') && !cancelled()
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      spec: ${{ inputs.spec }}
+      stage: companions

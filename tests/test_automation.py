@@ -290,7 +290,7 @@ class BuildCompatibilityTests(unittest.TestCase):
         self.assertEqual(run.call_args.args, ("control/python.exe", "-m", "pip", "install", "delvewheel>=1.13.2"))
 
     def test_cuda102_windows_pins_supported_v141_toolset_and_period_sdk(self):
-        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        workflow = (ROOT / ".github/workflows/build-stage.yml").read_text()
         self.assertIn("Microsoft.VisualStudio.Component.VC.v141.x86.x64", workflow)
         self.assertIn("Microsoft.VisualStudio.Component.Windows10SDK.19041", workflow)
         self.assertIn("toolset: ${{ matrix.name == 'kepler30' && '14.16' || '' }}", workflow)

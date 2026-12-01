@@ -93,7 +93,7 @@ endif()
             run.assert_called_once_with(['taskkill', '/PID', '123', '/T', '/F'], check=False)
 
     def test_windows_compiler_cache_is_saved_before_job_timeout(self):
-        workflow = (ROOT / '.github/workflows/build.yml').read_text()
+        workflow = (ROOT / '.github/workflows/build-stage.yml').read_text()
         self.assertIn('python scripts/windows_deadline.py', workflow)
         self.assertIn('Install Windows compiler cache', workflow)
         self.assertIn('Save Windows compiler cache', workflow)
@@ -117,16 +117,6 @@ endif()
         workflow = (ROOT / '.github/workflows/build.yml').read_text()
         planner = workflow.split('  plan:\n', 1)[1].split('  build:\n', 1)[0]
         self.assertIn('contents: write', planner)
-
-    def test_pending_batches_are_small_and_keep_retry_order(self):
-        rows = [{'id': str(i)} for i in range(226)]
-        self.assertEqual(plan.build_batch(rows), rows[:4])
-        self.assertEqual(plan.build_batch(rows[3:]), rows[3:7])
-        self.assertEqual(plan.build_batch([]), [])
-
-    def test_targeted_build_is_not_hidden_by_batch_limit(self):
-        row = {'id': 'explicit-target'}
-        self.assertEqual(plan.build_batch([row]), [row])
 
     def test_free_threaded_audio_does_not_link_the_gil_python_library(self):
         (ROOT / '.tmp').mkdir(exist_ok=True)
@@ -179,12 +169,12 @@ endif()
     def test_linux_timeout_stops_compilers_before_cache_archiving(self):
         script = (ROOT / 'scripts/linux.sh').read_text()
         self.assertIn('timeout --signal=TERM --kill-after=30s 300m python scripts/build.py', script)
-        workflow = (ROOT / '.github/workflows/build.yml').read_text()
+        workflow = (ROOT / '.github/workflows/build-stage.yml').read_text()
         self.assertIn('docker run --rm --init --name "$BUILD_CONTAINER"', workflow)
         self.assertIn('docker rm --force "$BUILD_CONTAINER"', workflow)
 
     def test_cuda_installers_do_not_compete_with_compiler_cache_storage(self):
-        for name in ('build.yml', 'check.yml'):
+        for name in ('build-stage.yml', 'check.yml'):
             workflow = (ROOT / '.github/workflows' / name).read_text()
             installer = workflow.split('uses: Jimver/cuda-toolkit@', 1)[1].split('\n      -', 1)[0]
             self.assertIn("use-github-cache: 'false'", installer)

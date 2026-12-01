@@ -46,4 +46,8 @@ cd /workspace
 # Terminate the compiler process group inside the container, before Docker's
 # outer deadline. Otherwise killing only the Docker CLI can leave compilers
 # writing cache files while the following workflow step starts archiving them.
-timeout --signal=TERM --kill-after=30s 300m python scripts/build.py --spec spec.json --output dist
+set +e
+timeout --signal=TERM --kill-after=30s 300m python scripts/build.py --spec spec.json --output dist --stage "${BUILD_STAGE:-all}"
+code=$?
+printf '{"code":%s}\n' "$code" > .tmp/build-exit.json
+exit "$code"

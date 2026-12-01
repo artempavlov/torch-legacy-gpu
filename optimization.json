@@ -1,0 +1,7 @@
+{
+  "cache_budget_gib": 8,
+  "max_parallel": 6,
+  "max_chain": 24,
+  "timeout_retries": 3,
+  "failure_cooldown_hours": 6
+}

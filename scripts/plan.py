@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.request
 
 from packaging.requirements import Requirement
 from packaging.version import Version
 
 from github_api import GitHub, bundle_complete
+from scheduler import enrich, load_state, policy, select_batch
 
 
 def fetch(url):
@@ -89,13 +91,6 @@ def matrix_rows(config, releases, documents, domains):
     return rows
 
 
-def build_batch(rows):
-    # A 226-job wave evicts its own compiler caches from GitHub's repository
-    # cache budget before the next attempt. Drain four bundles at a time, in
-    # stable order, so a timed-out compile can reuse its previous objects.
-    return rows[:4]
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--torch", default="")
@@ -150,7 +145,12 @@ def main():
         if not bundle_complete(row, completed.get(row["tag"], [])):
             pending.append(row)
     total_pending = len(pending)
-    pending = build_batch(pending)
+    state = {"schema": 1, "bundles": {}} if args.offline else load_state(gh)
+    if args.only:
+        state = {"schema": 1, "bundles": {}}
+    pending, parallel = select_batch(pending, state, policy(), time.time())
+    if not args.offline:
+        pending = [enrich(row, completed[row["tag"]]) for row in pending]
     summary = (f"Catalog: {len(rows)} bundles; complete: {len(rows) - total_pending}; "
                f"pending: {total_pending}; scheduled this run: {len(pending)}.\n")
     print(summary, file=sys.stderr)
@@ -163,6 +163,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write("matrix=" + json.dumps({"include": pending}, separators=(",", ":")) + "\n")
             output.write(f"count={len(pending)}\n")
+            output.write(f"parallel={max(1, parallel)}\n")
 
 
 if __name__ == "__main__":

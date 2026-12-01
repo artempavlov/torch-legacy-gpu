@@ -7,6 +7,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import http.client
+import shutil
+
+
+def core_marker(spec):
+    return spec["id"] + "." + spec["fingerprint"] + ".core"
+
+
+def core_complete(spec, assets):
+    names = {a["name"] for a in assets if a.get("state") == "uploaded" and a.get("size", 0) > 0}
+    return core_marker(spec) in names and any(n.startswith("torch-" + spec["torch"] + "+" + spec["local"] + "-") and n.endswith(".whl") for n in names)
+
+
+class AnonymousRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def bundle_complete(spec, assets):
@@ -69,6 +84,28 @@ class GitHub:
             if len(batch) < 100:
                 return result
         raise RuntimeError("Asset pagination limit reached")
+
+    def download_asset(self, asset, destination, accept="application/octet-stream"):
+        for attempt in range(4):
+            try:
+                request = urllib.request.Request(asset["url"], headers={"Authorization": "Bearer " + self.token,
+                                                                         "Accept": accept})
+                try:
+                    response = urllib.request.build_opener(AnonymousRedirect).open(request, timeout=120)
+                except urllib.error.HTTPError as error:
+                    if error.code != 302:
+                        raise
+                    # Never forward the repository token to signed blob storage.
+                    response = urllib.request.urlopen(error.headers["Location"], timeout=120)
+                with response, destination.open("wb") as output:
+                    shutil.copyfileobj(response, output, 1024 * 1024)
+                return
+            except (OSError, http.client.HTTPException) as error:
+                if isinstance(error, urllib.error.HTTPError) and error.code not in (429, 500, 502, 503, 504):
+                    raise
+                if attempt == 3:
+                    raise
+                time.sleep(2 ** (attempt + 1))
 
     def upload(self, release, path):
         if path.stat().st_size >= 2 * 1024 ** 3:

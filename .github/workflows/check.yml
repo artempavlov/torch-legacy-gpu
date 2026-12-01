@@ -13,6 +13,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt
+      - run: sudo apt-get update && sudo apt-get install --yes ccache g++
       - run: python -m unittest discover -s tests -v
       - run: python scripts/plan.py --offline
       - uses: docker://rhysd/actionlint:1.7.12

@@ -1,11 +1,55 @@
 """Draft-first publication. A bundle's manifest is its final commit marker."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import urllib.error
 
-from github_api import GitHub, bundle_complete
+from github_api import GitHub, bundle_complete, core_complete, core_marker
+from build import load_core, wheel_record
+
+
+def store(gh, release, path, existing):
+    asset = existing.get(path.name)
+    if asset:
+        digest = wheel_record(path)
+        if (asset.get("state") == "uploaded" and asset.get("size") == digest["size"]
+                and asset.get("digest") == "sha256:" + digest["sha256"]):
+            return
+        gh.request(f"/repos/{gh.repository}/releases/assets/{asset['id']}", "DELETE")
+    gh.upload(release, path)
+
+
+def publish_core(gh, spec, directory):
+    wheel, checkpoint = load_core(spec, directory)
+    release = ensure_release(gh, spec)
+    if not release["draft"]:
+        raise ValueError("Refusing to change a published release")
+    existing = {a["name"]: a for a in gh.assets(release)}
+    marker = directory / core_marker(spec)
+    marker.write_text(json.dumps(checkpoint, indent=2) + "\n")
+    if marker.name in existing:
+        gh.request(f"/repos/{gh.repository}/releases/assets/{existing.pop(marker.name)['id']}", "DELETE")
+    # Like final bundles, a core checkpoint is committed last. It does not
+    # satisfy bundle_complete and can never publish an incomplete group.
+    store(gh, release, wheel, existing)
+    store(gh, release, marker, existing)
+
+
+def fetch_core(gh, spec, directory):
+    release = gh.release(spec["tag"])
+    assets = gh.assets(release) if release else []
+    if not core_complete(spec, assets):
+        raise ValueError("Verified torch checkpoint is missing")
+    directory.mkdir(parents=True, exist_ok=True)
+    indexed = {a["name"]: a for a in assets}
+    gh.download_asset(indexed[core_marker(spec)], directory / "core.json")
+    checkpoint = json.loads((directory / "core.json").read_text())
+    name = checkpoint["wheel"]["name"]
+    if (checkpoint["fingerprint"] != spec["fingerprint"] or Path(name).name != name
+            or not name.startswith("torch-" + spec["torch"] + "+" + spec["local"] + "-") or name not in indexed):
+        raise ValueError("Incompatible torch checkpoint")
+    gh.download_asset(indexed[name], directory / name)
+    load_core(spec, directory)
 
 
 def validate_bundle(spec, directory):
@@ -21,7 +65,7 @@ def validate_bundle(spec, directory):
         if Path(wheel["name"]).name != wheel["name"]:
             raise ValueError("Unsafe asset name")
         asset = directory / wheel["name"]
-        if asset.stat().st_size != wheel["size"] or hashlib.sha256(asset.read_bytes()).hexdigest() != wheel["sha256"]:
+        if wheel_record(asset) != wheel:
             raise ValueError("Wheel hash/size mismatch: " + asset.name)
         files.append(asset)
     verification = manifest["verification"]
@@ -58,12 +102,14 @@ def publish_bundle(gh, spec, directory):
         return
     if not release["draft"]:
         raise ValueError("Refusing to change an already published release; bump revision")
+    # Invalidate an old marker before repairing any missing/partial wheel. A
+    # crash must not make an old manifest appear to commit freshly replaced data.
+    if manifest.name in existing:
+        gh.request(f"/repos/{gh.repository}/releases/assets/{existing.pop(manifest.name)['id']}", "DELETE")
     # A previous interrupted attempt may have left some wheels but no manifest.
     # Only this exact ABI/platform bundle's asset names may be replaced.
     for asset in files + [manifest]:
-        if asset.name in existing:
-            gh.request(f"/repos/{gh.repository}/releases/assets/{existing[asset.name]['id']}", "DELETE")
-        gh.upload(release, asset)
+        store(gh, release, asset, existing)
 
 
 def finalize(gh, rows):
@@ -88,10 +134,16 @@ def main():
     parser.add_argument("--spec")
     parser.add_argument("--directory", default="dist")
     parser.add_argument("--finalize", help="Full catalog JSON, not the pending matrix")
+    parser.add_argument("--core", action="store_true", help="Commit only the verified torch checkpoint to a draft")
+    parser.add_argument("--fetch-core", action="store_true")
     args = parser.parse_args()
     gh = GitHub()
     if args.finalize:
         finalize(gh, json.loads(Path(args.finalize).read_text())["include"])
+    elif args.core:
+        publish_core(gh, json.loads(Path(args.spec).read_text()), Path(args.directory))
+    elif args.fetch_core:
+        fetch_core(gh, json.loads(Path(args.spec).read_text()), Path(args.directory))
     else:
         publish_bundle(gh, json.loads(Path(args.spec).read_text()), Path(args.directory))
 

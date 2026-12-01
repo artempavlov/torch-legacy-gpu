@@ -249,10 +249,34 @@ def compiler_parallelism(spec):
     return {"MAX_JOBS": jobs, "CMAKE_BUILD_PARALLEL_LEVEL": jobs}
 
 
+def wheel_record(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return {"name": path.name, "sha256": digest.hexdigest(), "size": path.stat().st_size}
+
+
+def load_core(spec, directory):
+    checkpoint = json.loads((directory / "core.json").read_text())
+    if checkpoint["fingerprint"] != spec["fingerprint"]:
+        raise ValueError("Core checkpoint belongs to a different build")
+    record = checkpoint["wheel"]
+    name = record["name"]
+    if Path(name).name != name or not name.startswith("torch-" + spec["torch"] + "+" + spec["local"] + "-") or not name.endswith(".whl"):
+        raise ValueError("Unsafe or incompatible core checkpoint wheel")
+    wheel = directory / name
+    if record["size"] <= 0 or wheel_record(wheel) != record or not checkpoint["verification"].get("cpu_ops"):
+        raise ValueError("Core checkpoint hash/verification mismatch")
+    return wheel, checkpoint
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--spec", required=True)
     parser.add_argument("--output", default="dist")
+    parser.add_argument("--stage", choices=("all", "torch", "companions"), default="all")
+    parser.add_argument("--core", default="core", help="Verified torch checkpoint from the core job")
     args = parser.parse_args()
     spec = json.loads(Path(args.spec).read_text())
     root = Path.cwd().resolve()
@@ -307,7 +331,16 @@ def main():
     wheels = []
     env.update(torch_version_environment(spec))
     torch_version = env["PYTORCH_BUILD_VERSION"]
+    if args.stage == "companions":
+        core_wheel, checkpoint = load_core(spec, root / args.core)
+        sources.update(checkpoint["sources"])
+        source_patches.extend(checkpoint["source_patches"])
+        pip("install", "--prefer-binary", core_wheel)
+        shutil.copy2(str(core_wheel), str(out / core_wheel.name))
+        wheels.append(out / core_wheel.name)
     for repository, package, version in (("pytorch", "torch", spec["torch"]), ("vision", "torchvision", spec["vision"]), ("audio", "torchaudio", spec["audio"])):
+        if (args.stage == "torch" and package != "torch") or (args.stage == "companions" and package == "torch"):
+            continue
         source = work / repository
         sources[repository] = checkout(repository, version, source)
         if package == "torch" and spec["name"] == "kepler30":
@@ -363,9 +396,19 @@ def main():
     clean.pop("PYTHONPATH", None)
     clean["PATH"] = os.pathsep.join(p for p in clean.get("PATH", "").split(os.pathsep) if str(cuda).lower() not in p.lower())
     smoke = root / "scripts/smoke.py"
-    run(fresh_python, smoke, "--spec", str(Path(args.spec).resolve()), "--report", str(out / "smoke.json"), cwd=str(work), env=clean)
+    smoke_command = [fresh_python, smoke, "--spec", str(Path(args.spec).resolve()), "--report", str(out / "smoke.json")]
+    if args.stage == "torch":
+        smoke_command.append("--torch-only")
+    run(*smoke_command, cwd=str(work), env=clean)
+    if args.stage == "torch":
+        checkpoint = {"fingerprint": spec["fingerprint"], "sources": sources,
+                      "source_patches": source_patches, "wheel": wheel_record(wheels[0]),
+                      "verification": json.loads((out / "smoke.json").read_text())}
+        (out / "core.json").write_text(json.dumps(checkpoint, indent=2) + "\n")
+        (out / "smoke.json").unlink()
+        return
     manifest = dict(spec, sources=sources, verification=json.loads((out / "smoke.json").read_text()),
-                    wheels=[{"name": w.name, "sha256": hashlib.sha256(w.read_bytes()).hexdigest(), "size": w.stat().st_size} for w in wheels],
+                    wheels=[wheel_record(w) for w in wheels],
                     disabled_features=["cuDNN", "distributed/NCCL", "FlashAttention", "memory-efficient attention", "cuSPARSELt", "cuFile", "Kineto", "MKLDNN", "NNPACK", "FFmpeg", "SoX", "Kaldi", "NVJPEG"],
                      source_patch="; ".join(source_patches) or None)
     (out / "smoke.json").unlink()

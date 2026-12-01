@@ -8,7 +8,10 @@ also parse and run on Python 3.6. Runtime dependency: packaging (requirements.tx
 - `scripts/plan.py`: upstream discovery, Python/companion compatibility, matrix.
 - `scripts/build.py`, `linux.sh`: upstream source builds, repair and smoke tests.
 - `scripts/publish.py`: three-wheel validation, manifest-last draft publication.
-- `.github/workflows/build.yml`: six-hour polling, native hosted builds.
+- `scripts/scheduler.py`, `optimization.json`: immediate bounded chaining,
+  measured cache budgets, trusted checkpoints, retry cooldowns and stage metrics.
+- `.github/workflows/build.yml`: discovery/queue/finalization; `build-bundle.yml`
+  and `build-stage.yml`: local reusable native torch/companion jobs.
 
 Checks: `python -m unittest discover -s tests -v`,
 `python scripts/plan.py --offline`, `actionlint`.
@@ -97,11 +100,11 @@ Preserve the union of targets/platforms and immutable older lane fingerprints.
 Upstream adds specialized variants (90a/100a/etc.); do not patch kernels away.
 Planning requires contents:write: GitHub hides draft completion markers from
 read-only tokens. Never restore read-only planning without a different verified
-completion store. Each run drains four pending bundles in stable order; a giant
-matrix evicts its own compiler caches before retries and repeatedly times out.
+completion store. Budget batches by measured cache sizes (8 GiB active set,
+at most six bundles); a giant matrix evicts its own caches before retries.
 Modern torch installs its own pyproject build-system.requires and builds without
 temporary PEP 517 isolation, keeping target tools/include paths cacheable.
-Windows CUDA 13 uses /Zc:preprocessor via CL and NVCC_APPEND_FLAGS; preserve
+Windows CUDA 13 uses /Zc:preprocessor via CFLAGS/CXXFLAGS and NVCC_APPEND_FLAGS; preserve
 existing flags and do not apply the new toolchain option to CUDA 10.2.
 Windows/free-threaded audio 2.7 must select Python3_FIND_ABI's gil_disabled=ON
 and define Py_GIL_DISABLED=1. ANY selects python313.lib instead of python313t.lib;
@@ -117,3 +120,18 @@ normal push checks run the faster native Windows/free-threaded Python ABI probe.
 Planning, publication and finalization share bundle_complete: require a nonempty
 uploaded marker plus three nonempty uploaded wheels with the exact local build
 label. An open/starter marker left by a failed POST is not a completed bundle.
+
+Torch and companions have separate hosted-job budgets. Draft core checkpoints
+are named with bundle ID AND immutable fingerprint, checked for wheel identity,
+SHA-256/size and torch-only smoke success before reuse. Do not store GB-sized
+wheels in Actions artifacts. Scheduler state artifacts must originate from this
+repository's main-branch build.yml, never PRs/forks. Keep the full
+three-package fresh-venv smoke gate before release publication. A missing
+checkpoint falls back to rebuilding; never mark a core as a bundle.
+Only control-plane steps receive tokens; signed archive redirects are anonymous.
+Cross-Python cache restore is a seed, NOT an ABI compatibility assertion. Keep
+compiler/header/flag hashing enabled; never ignore Python.h or use sloppiness.
+Always upload stage result metrics after controlled failure; finish saves state
+before dispatching the next batch. Dispatch requires actions:write. Bound chains,
+cool down hard failures, and stop stale-commit or focused continuations. Preserve
+all config.json recipe fingerprints and existing published releases.

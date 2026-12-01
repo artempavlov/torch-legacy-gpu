@@ -116,14 +116,36 @@ old audio 0.6 Linux extension still requires system SoX (bundled by repair);
 - Scheduled runs and pushes to build automation discover pending bundles.
   Manual dispatch accepts a stable `torch` version and/or exact `only` bundle ID.
   Download the `plan` artifact to find IDs and the full intended matrix.
-- Each run drains at most four unfinished bundles, in stable order. This bounds
-  the active compiler-cache working set instead of cycling through hundreds of
-  cold builds and evicting the caches needed by the next attempt. A backlog can
-  take multiple scheduled runs; an unfinished build is not a successful wheel.
+- The six-hour schedule discovers releases and recovers stopped queues. While
+  eligible work remains, each batch immediately dispatches the next one using
+  `GITHUB_TOKEN` (`actions: write`); no PAT or six-hour pause is needed. Chains
+  stop after 24 continuations, on a focused `only` request, or when all remaining
+  work is cooling down. Newer code takes over instead of extending an old chain.
+- Torch compilation/repair and companion compilation/full smoke verification run
+  in **separate jobs**, each with its own time budget. A verified torch wheel,
+  source commits and SHA-256 checkpoint are saved to the draft release. A
+  companion retry restores that exact checkpoint instead of recompiling torch.
+  The final publisher reuses an already uploaded, hash-matching torch asset.
+  Large wheels do not consume Actions artifact storage; only small plans,
+  measurements and queue state are stored there.
+  A torch-only checkpoint is never a complete bundle or a public release.
+- `optimization.json` controls operational limits without changing wheel IDs.
+  The planner groups related ABIs, then fills unused capacity from other groups.
+  Parallelism starts at four and can grow to six based on measured cache sizes,
+  reserving at most 8 GiB for the active compiler-cache working set. Compilation
+  inside each runner retains the memory-safe limits below.
+- Compiler caches can seed another Python ABI only within the same source,
+  CUDA, platform and GPU architecture family. ccache still checks actual compiler
+  flags and header contents: Python-dependent objects are rebuilt when needed.
+  No header checks are disabled to manufacture cache hits. Linux and Windows
+  compiler caches survive controlled timeouts where possible.
+- Hard failures defer that bundle for 6–24 hours instead of blocking the queue.
+  Timeouts get three immediate warm-cache retries before a cooldown. A code
+  change resets the cooldown. Run summaries list deferred bundles and retry times;
+  stage artifacts record duration, cache size and failure/timeout classification.
 - Compilation uses one concurrent compiler process for CUDA 13, at most two
   for older toolkits. CUDA 13 targets have separate wheels to reduce compiler
-  memory and wheel size. Linux ccache is saved
-  even after a controlled timeout where possible; cache retention is not guaranteed.
+   memory and wheel size. Cache retention is not guaranteed.
   Modern PyTorch uses its declared PEP 517 requirements in the target venv,
   without temporary build isolation, to keep compiler/include paths stable.
 - Successful bundles upload three repaired wheels followed by a JSON commit
@@ -156,7 +178,9 @@ python scripts/plan.py --offline
 ```
 
 `--offline` uses representative synthetic fixture data, not real built wheels.
-`actionlint` checks both workflows. Build scripts retain Python 3.6 syntax for
+`actionlint` checks all workflows, including local reusable stage orchestration.
+The native cache test compiles and executes C++ code to verify both cross-ABI
+reuse and invalidation of changed Python headers. Build scripts retain Python 3.6 syntax for
 the oldest lane; discovery/publication use Python 3.13.
 
 ## Sources and licenses

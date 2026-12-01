@@ -1,6 +1,8 @@
 """Stop only this build's process tree before the hosted job deadline."""
 import subprocess
 import sys
+import json
+from pathlib import Path
 
 
 def execute(command, seconds):
@@ -16,4 +18,7 @@ def execute(command, seconds):
 
 
 if __name__ == "__main__":
-    sys.exit(execute([sys.executable, "scripts/build.py"] + sys.argv[1:], 300 * 60))
+    code = execute([sys.executable, "scripts/build.py"] + sys.argv[1:], 300 * 60)
+    Path(".tmp").mkdir(exist_ok=True)
+    Path(".tmp/build-exit.json").write_text(json.dumps({"code": code}))
+    sys.exit(code)
