@@ -196,7 +196,15 @@ class OptimizationTests(unittest.TestCase):
             gh.assets.return_value = []
             stored = {}
             gh.upload.side_effect = lambda release, path: stored.update({path.name: path.read_bytes()})
-            publish.publish_core(gh, a, source)
+            original_files = set(source.iterdir())
+            if os.name != "nt":
+                source.chmod(0o555)  # Docker outputs may be readable but not host-writable.
+            try:
+                publish.publish_core(gh, a, source)
+            finally:
+                if os.name != "nt":
+                    source.chmod(0o755)
+            self.assertEqual(set(source.iterdir()), original_files)
             self.assertEqual(list(stored), [wheel.name, core_marker(a)])  # marker last
             assets = [{"name": name, "state": "uploaded", "size": len(data)} for name, data in stored.items()]
             self.assertTrue(core_complete(a, assets))

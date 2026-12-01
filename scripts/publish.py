@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import tempfile
 import urllib.error
 
 from github_api import GitHub, bundle_complete, core_complete, core_marker
@@ -25,14 +26,18 @@ def publish_core(gh, spec, directory):
     if not release["draft"]:
         raise ValueError("Refusing to change a published release")
     existing = {a["name"]: a for a in gh.assets(release)}
-    marker = directory / core_marker(spec)
-    marker.write_text(json.dumps(checkpoint, indent=2) + "\n")
-    if marker.name in existing:
-        gh.request(f"/repos/{gh.repository}/releases/assets/{existing.pop(marker.name)['id']}", "DELETE")
-    # Like final bundles, a core checkpoint is committed last. It does not
-    # satisfy bundle_complete and can never publish an incomplete group.
-    store(gh, release, wheel, existing)
-    store(gh, release, marker, existing)
+    # Docker may own the output directory. Publication must only read it.
+    scratch = Path(".tmp")
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="publish-core-", dir=scratch) as temporary:
+        marker = Path(temporary) / core_marker(spec)
+        marker.write_text(json.dumps(checkpoint, indent=2) + "\n")
+        if marker.name in existing:
+            gh.request(f"/repos/{gh.repository}/releases/assets/{existing.pop(marker.name)['id']}", "DELETE")
+        # Like final bundles, a core checkpoint is committed last. It does not
+        # satisfy bundle_complete and can never publish an incomplete group.
+        store(gh, release, wheel, existing)
+        store(gh, release, marker, existing)
 
 
 def fetch_core(gh, spec, directory):

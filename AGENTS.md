@@ -129,6 +129,9 @@ repository's main-branch build.yml, never PRs/forks. Keep the full
 three-package fresh-venv smoke gate before release publication. A missing
 checkpoint falls back to rebuilding; never mark a core as a bundle.
 Only control-plane steps receive tokens; signed archive redirects are anonymous.
+Publication treats build outputs as read-only: Docker owns Linux dist directories.
+Generate checkpoint upload markers in a host-owned .tmp temporary directory, never
+inside dist; keep wheel-before-marker ordering and do not chmod/chown source outputs.
 Cross-Python cache restore is a seed, NOT an ABI compatibility assertion. Keep
 compiler/header/flag hashing enabled; never ignore Python.h or use sloppiness.
 Always upload stage result metrics after controlled failure; finish saves state
