@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from build import patch_sm30
 import build
-from plan import compatible_domain, matrix_rows, python_versions, release_tag, stable_releases
+from plan import binary_python_versions, compatible_domain, matrix_rows, python_versions, release_tag, stable_releases
 from publish import finalize, publish_bundle, validate_bundle
 from github_api import GitHub
 
@@ -92,14 +92,31 @@ class PlanningTests(unittest.TestCase):
                          ["3.11", "3.12", "3.13", "3.14", "3.15", "3.13t", "3.14t", "3.15t"])
 
     def test_legacy_python_row(self):
-        self.assertEqual(python_versions("| 2.7 | >=3.9, <=3.13, (3.13t experimental) | C++17 |", "2.7.1"),
+        self.assertEqual(python_versions("| PyTorch version | Python | C++ |\n"
+                                         "| 2.7 | >=3.9, <=3.13, (3.13t experimental) | C++17 |", "2.7.1"),
                          ["3.9", "3.10", "3.11", "3.12", "3.13", "3.13t"])
 
     def test_unknown_python_fails_closed(self):
         with self.assertRaises(ValueError):
             python_versions("", "2.16.0")
         with self.assertRaises(ValueError):
-            python_versions("| 2.16 | unknown |", "2.16.0")
+            python_versions("| PyTorch version | Python |\n| 2.16 | unknown |", "2.16.0",
+                            fallback=Mock(side_effect=AssertionError("invalid compatibility row was ignored")))
+
+    def test_release_roadmap_is_not_a_python_compatibility_row(self):
+        document = ("| PyTorch version | Python | C++ |\n"
+                    "| 2.15 | >=3.11, <=(3.15, 3.15t experimental) | C++20 |\n\n"
+                    "| Version | Branch cut | Release |\n"
+                    "| 2.16 | 30 Nov 2026 | 22 Dec 2026 |\n")
+        expected = ["3.11", "3.12", "3.13", "3.14", "3.14t", "3.15", "3.15t"]
+        with patch("plan.fetch", return_value="FULL_PYTHON_VERSIONS = " + repr(expected)) as fetch:
+            self.assertEqual(python_versions(document, "2.16.0", binary_python_versions), expected)
+        self.assertIn("/v2.16.0/.github/scripts/", fetch.call_args.args[0])
+
+    def test_upstream_binary_matrix_must_declare_literal_versions(self):
+        with patch("plan.fetch", return_value='FULL_PYTHON_VERSIONS = ["3.11", "unknown"]'):
+            with self.assertRaisesRegex(ValueError, "upstream binary Python"):
+                binary_python_versions("2.16.0")
 
     def test_domain_actual_requirements_not_minor_arithmetic(self):
         self.assertTrue(compatible_domain({"requires_dist": ["torch>=2.14", "numpy"]}, "2.15.0"))

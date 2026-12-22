@@ -6,6 +6,9 @@ also parse and run on Python 3.6. Runtime dependency: packaging (requirements.tx
 
 - `config.json`: compatibility lanes and immutable release revision.
 - `scripts/plan.py`: upstream discovery, Python/companion compatibility, matrix.
+  Read Python only from the compatibility table in tagged `RELEASE.md`. If its
+  row is missing, read the literal `FULL_PYTHON_VERSIONS` from the same tag's
+  official binary matrix. Roadmap dates are not compatibility data.
 - `scripts/build.py`, `linux.sh`: upstream source builds, repair and smoke tests.
 - `scripts/publish.py`: three-wheel validation, manifest-last draft publication.
 - `scripts/scheduler.py`, `optimization.json`: immediate bounded chaining,

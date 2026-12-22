@@ -1,5 +1,6 @@
 """Resolve real upstream versions and plan only unfinished wheel bundles."""
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -28,20 +29,47 @@ def stable_releases(releases, minimum):
                    and Version(r["tag_name"][1:]) >= Version(minimum)}, key=Version)
 
 
-def python_versions(document, version):
+def python_versions(document, version, fallback=None):
     minor = ".".join(version.split(".")[:2])
-    row = next((line for line in document.splitlines() if re.match(rf"\|\s*{re.escape(minor)}\s*\|", line)), None)
-    if row is None:
-        raise ValueError(f"No upstream Python compatibility row for {version}")
-    cell = row.split("|")[2]
-    bounds = re.findall(r"(?:>=|<=)\s*\(?\s*3\.(\d+)", cell)
-    if len(bounds) != 2:
-        raise ValueError(f"Cannot safely parse Python compatibility: {cell}")
-    low, high = map(int, bounds)
-    versions = [f"3.{i}" for i in range(low, high + 1)]
-    if re.search(r"3\.\d+t", cell):
-        versions += [f"3.{i}t" for i in range(max(13, low), high + 1)]
-    return versions
+    python_column = None
+    for line in document.splitlines():
+        if not line.strip().startswith("|"):
+            python_column = None
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells[0] == "PyTorch version":
+            python_column = cells.index("Python") if "Python" in cells else None
+        if python_column is None or cells[0] != minor:
+            continue
+        cell = cells[python_column] if python_column < len(cells) else ""
+        bounds = re.findall(r"(?:>=|<=)\s*\(?\s*3\.(\d+)", cell)
+        if len(bounds) != 2:
+            raise ValueError(f"Cannot safely parse Python compatibility for {version}: {cell}")
+        low, high = map(int, bounds)
+        versions = [f"3.{i}" for i in range(low, high + 1)]
+        if re.search(r"3\.\d+t", cell):
+            versions += [f"3.{i}t" for i in range(max(13, low), high + 1)]
+        return versions
+    if fallback is not None:
+        return fallback(version)
+    raise ValueError(f"No upstream Python compatibility row for {version}")
+
+
+def binary_python_versions(version):
+    source = fetch(f"https://raw.githubusercontent.com/pytorch/pytorch/v{version}/"
+                   ".github/scripts/generate_binary_build_matrix.py")
+    # Read the literal list from the tagged source without executing upstream code.
+    assignments = [node.value for node in ast.parse(source).body
+                   if isinstance(node, ast.Assign) and any(
+                       isinstance(target, ast.Name) and target.id == "FULL_PYTHON_VERSIONS"
+                       for target in node.targets)]
+    if len(assignments) == 1:
+        versions = ast.literal_eval(assignments[0])
+        if (isinstance(versions, list) and versions
+                and all(isinstance(v, str) and re.fullmatch(r"3\.\d+t?", v) for v in versions)
+                and len(set(versions)) == len(versions)):
+            return versions
+    raise ValueError(f"Cannot safely parse upstream binary Python versions for {version}")
 
 
 def compatible_domain(metadata, torch_version):
@@ -70,12 +98,17 @@ def release_tag(version, lane, revision):
     return f"torch-v{version}-{lane}-r{revision}"
 
 
-def matrix_rows(config, releases, documents, domains):
+def matrix_rows(config, releases, documents, domains, fallback=None):
     rows = []
+    upstream_pythons = {}
     for lane in config["lanes"]:
         versions = releases if lane["torch"] == "latest" else [lane["torch"]]
         for version in versions:
-            pythons = lane.get("python") or python_versions(documents[version], version)
+            pythons = lane.get("python")
+            if not pythons:
+                if version not in upstream_pythons:
+                    upstream_pythons[version] = python_versions(documents[version], version, fallback)
+                pythons = upstream_pythons[version]
             for platform in lane["platforms"]:
                 arches = lane.get("arm_architectures", lane["architectures"]) if platform == "linux-aarch64" else lane["architectures"]
                 for python in pythons:
@@ -129,7 +162,7 @@ def main():
                     domains[(package, version)] = pinned[(package, version)]
                 else:
                     domain_version(package, version, domains)
-    rows = matrix_rows(config, versions, documents, domains)
+    rows = matrix_rows(config, versions, documents, domains, None if args.offline else binary_python_versions)
     Path("catalog.json").write_text(json.dumps({"include": rows}, indent=2) + "\n")
     if args.only:
         rows = [r for r in rows if r["id"] == args.only]
