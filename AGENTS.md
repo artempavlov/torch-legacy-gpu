@@ -9,6 +9,8 @@ also parse and run on Python 3.6. Runtime dependency: packaging (requirements.tx
   Read Python only from the compatibility table in tagged `RELEASE.md`. If its
   row is missing, read the literal `FULL_PYTHON_VERSIONS` from the same tag's
   official binary matrix. Roadmap dates are not compatibility data.
+  Retrieve both files via the authenticated GitHub Contents API; anonymous
+  raw.githubusercontent.com requests repeatedly returned HTTP 429 in Actions.
 - `scripts/build.py`, `linux.sh`: upstream source builds, repair and smoke tests.
 - `scripts/publish.py`: three-wheel validation, manifest-last draft publication.
 - `scripts/scheduler.py`, `optimization.json`: immediate bounded chaining,

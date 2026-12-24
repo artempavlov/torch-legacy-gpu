@@ -1,6 +1,8 @@
 """Resolve real upstream versions and plan only unfinished wheel bundles."""
 import argparse
 import ast
+import base64
+from functools import partial
 import hashlib
 import json
 import os
@@ -55,9 +57,15 @@ def python_versions(document, version, fallback=None):
     raise ValueError(f"No upstream Python compatibility row for {version}")
 
 
-def binary_python_versions(version):
-    source = fetch(f"https://raw.githubusercontent.com/pytorch/pytorch/v{version}/"
-                   ".github/scripts/generate_binary_build_matrix.py")
+def upstream_file(gh, version, path):
+    file = gh.request(f"/repos/pytorch/pytorch/contents/{path}?ref=v{version}")
+    if not isinstance(file, dict) or file.get("type") != "file" or file.get("encoding") != "base64":
+        raise ValueError(f"Expected a text file at PyTorch v{version}:{path}")
+    return base64.b64decode("".join(file["content"].split()), validate=True).decode("utf-8")
+
+
+def binary_python_versions(gh, version):
+    source = upstream_file(gh, version, ".github/scripts/generate_binary_build_matrix.py")
     # Read the literal list from the tagged source without executing upstream code.
     assignments = [node.value for node in ast.parse(source).body
                    if isinstance(node, ast.Assign) and any(
@@ -135,6 +143,7 @@ def main():
     if not args.offline and not args.repository:
         parser.error("--repository OWNER/REPO is required outside GitHub Actions")
     gh = GitHub(args.repository)
+    fallback = None
     if args.offline:
         fixture = json.loads(Path("tests/fixtures.json").read_text())
         versions = fixture["versions"]
@@ -151,7 +160,8 @@ def main():
             versions = stable_releases(releases, config["first_release"])
         if not versions:
             raise ValueError("No eligible upstream release found")
-        documents = {v: fetch(f"https://raw.githubusercontent.com/pytorch/pytorch/v{v}/RELEASE.md") for v in versions}
+        documents = {v: upstream_file(gh, v, "RELEASE.md") for v in versions}
+        fallback = partial(binary_python_versions, gh)
         domains = {}
         pinned = {(package, lane["torch"]): lane[field]
                   for lane in config["lanes"] for package, field in (("torchvision", "vision"), ("torchaudio", "audio"))
@@ -162,7 +172,7 @@ def main():
                     domains[(package, version)] = pinned[(package, version)]
                 else:
                     domain_version(package, version, domains)
-    rows = matrix_rows(config, versions, documents, domains, None if args.offline else binary_python_versions)
+    rows = matrix_rows(config, versions, documents, domains, fallback)
     Path("catalog.json").write_text(json.dumps({"include": rows}, indent=2) + "\n")
     if args.only:
         rows = [r for r in rows if r["id"] == args.only]
