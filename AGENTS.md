@@ -31,6 +31,11 @@ after `windows_deadline.py` stops only its child process tree at 300 minutes.
 Do not rely on the 360-minute job timeout: it prevents safe cache persistence.
 CI checks real MSVC cache hits and Windows tree termination; manual CUDA CI also
 checks a real NVCC cache hit. Linux cold-cache timeouts are not warm-cache proof.
+For Windows torch, defer a timeout without a same-ABI seed only if Actions
+confirms the saved retry cache exists. Report code 124 to the scheduler and
+require an explicit published-core output before companions may run.
+Retry Git transport only for explicit transient HTTP errors; never retry a
+missing upstream tag as though it were a network failure.
 Never set MSVC `CL`/`_CL_` when using ccache: it rejects those variables.
 Pass CUDA 13's `/Zc:preprocessor` through CFLAGS/CXXFLAGS and NVCC_APPEND_FLAGS.
 Native tests must configure, link and execute a CMake try_run, not just compile

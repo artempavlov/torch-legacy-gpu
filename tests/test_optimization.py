@@ -157,6 +157,10 @@ class OptimizationTests(unittest.TestCase):
         gh.request.side_effect = [{"artifacts": [artifact]}, run]
         self.assertIsNone(scheduler.find_artifact(gh, "core-test"))
 
+    def test_deferred_job_still_reports_timeout_to_scheduler(self):
+        result = scheduler.record_result(spec(), "success", "torch", 124, 18000, 1024)
+        self.assertEqual(result["status"], "timeout")
+
     def test_actions_archives_use_json_accept_not_release_asset_octet_stream(self):
         gh = Mock()
         gh.download_asset.side_effect = lambda asset, target, **kwargs: target.write_bytes(b"zip")

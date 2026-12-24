@@ -100,7 +100,7 @@ def enrich(spec, assets):
 
 
 def record_result(spec, outcome, stage, exit_code, elapsed, cache_bytes):
-    status = "success" if outcome == "success" else "timeout" if exit_code == 124 else "failure"
+    status = "timeout" if exit_code == 124 else "success" if outcome == "success" else "failure"
     return {"id": spec["id"], "fingerprint": spec["fingerprint"], "stage": stage,
             "status": status, "seconds": elapsed, "cache_bytes": cache_bytes,
             "cache_prefix": cache_prefix(spec), "sha": os.environ.get("GITHUB_SHA", ""),

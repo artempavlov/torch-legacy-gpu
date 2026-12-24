@@ -460,10 +460,25 @@ class BuildCompatibilityTests(unittest.TestCase):
             self.assertEqual(set(excluded), {"nvcuda.dll", "torch_python.dll", "c10.DLL"})
 
     def test_checkout_enables_long_paths_for_clone_and_recursive_submodules(self):
-        with patch("build.run") as run, patch("build.subprocess.check_output", return_value=b"sha\n"):
+        success = subprocess.CompletedProcess([], 0, stderr=b"")
+        with patch("build.subprocess.run", return_value=success) as run, patch("build.subprocess.check_output", return_value=b"sha\n"):
             build.checkout("pytorch", "2.7.1", Path("source"))
+        self.assertEqual(run.call_count, 2)
         for call in run.call_args_list:
-            self.assertEqual(call.args[:3], ("git", "-c", "core.longpaths=true"))
+            self.assertEqual(call.args[0][:3], ["git", "-c", "core.longpaths=true"])
+
+    def test_git_retries_rate_limited_checkout_but_not_a_bad_tag(self):
+        rate_limited = subprocess.CompletedProcess([], 128, stderr=b"The requested URL returned error: 429\n")
+        success = subprocess.CompletedProcess([], 0, stderr=b"")
+        bad_tag = subprocess.CompletedProcess([], 128, stderr=b"Remote branch v0.0.0 not found\n")
+        with patch("build.subprocess.run", side_effect=[rate_limited, success, bad_tag]) as run, \
+             patch("build.time.sleep") as sleep:
+            build.run_git("clone", "repository", "source")
+            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.run_git("clone", "--branch", "v0.0.0", "repository", "source")
+        self.assertEqual(run.call_count, 3)
+        sleep.assert_called_once_with(60)
 
     def bootstrap_command(self, minor, index=0, lane="kepler"):
         (ROOT / ".tmp").mkdir(exist_ok=True)

@@ -8,11 +8,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import time
 import zipfile
 
 
@@ -49,11 +51,27 @@ def run_cuda102_windows_build(*args, **kwargs):
         print("Retrying incremental CUDA 10.2 build after known Thrust C2993 failure", flush=True)
 
 
+def run_git(*args, **kwargs):
+    command = ["git", "-c", "core.longpaths=true"] + [str(arg) for arg in args]
+    delays = (60, 120, 0)
+    for delay in delays:
+        print("+", " ".join(command), flush=True)
+        result = subprocess.run(command, stderr=subprocess.PIPE, **kwargs)
+        errors = result.stderr.decode("utf-8", errors="replace")
+        print(errors, file=sys.stderr, end="", flush=True)
+        if result.returncode == 0:
+            return
+        if not delay or not re.search(r"The requested URL returned error: (?:429|50[0234])\b", errors):
+            result.check_returncode()
+        print("Transient Git HTTP error; retrying in {} seconds".format(delay), flush=True)
+        time.sleep(delay)
+
+
 def checkout(repository, version, destination):
     # -c is inherited by recursive Git processes, unlike a parent repo's local
     # config. FlashAttention's nested paths exceed Windows' default 260 chars.
-    run("git", "-c", "core.longpaths=true", "clone", "--depth", "1", "--branch", "v" + version, "https://github.com/pytorch/" + repository + ".git", destination)
-    run("git", "-c", "core.longpaths=true", "submodule", "update", "--init", "--recursive", "--depth", "1", cwd=str(destination))
+    run_git("clone", "--depth", "1", "--branch", "v" + version, "https://github.com/pytorch/" + repository + ".git", destination)
+    run_git("submodule", "update", "--init", "--recursive", "--depth", "1", cwd=str(destination))
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(destination)).decode().strip()
 
 
