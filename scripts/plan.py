@@ -80,6 +80,11 @@ def binary_python_versions(gh, version):
     raise ValueError(f"Cannot safely parse upstream binary Python versions for {version}")
 
 
+def discover_python_versions(gh, version):
+    return python_versions(upstream_file(gh, version, "RELEASE.md"), version,
+                           partial(binary_python_versions, gh))
+
+
 def compatible_domain(metadata, torch_version):
     requirements = [Requirement(r) for r in metadata.get("requires_dist") or []]
     torch = [r for r in requirements if r.name.lower() == "torch"]
@@ -112,10 +117,10 @@ def matrix_rows(config, releases, documents, domains, fallback=None):
     for lane in config["lanes"]:
         versions = releases if lane["torch"] == "latest" else [lane["torch"]]
         for version in versions:
-            pythons = lane.get("python")
+            pythons = lane.get("python") or config.get("python_targets", {}).get(version)
             if not pythons:
                 if version not in upstream_pythons:
-                    upstream_pythons[version] = python_versions(documents[version], version, fallback)
+                    upstream_pythons[version] = python_versions(documents.get(version, ""), version, fallback)
                 pythons = upstream_pythons[version]
             for platform in lane["platforms"]:
                 arches = lane.get("arm_architectures", lane["architectures"]) if platform == "linux-aarch64" else lane["architectures"]
@@ -160,8 +165,8 @@ def main():
             versions = stable_releases(releases, config["first_release"])
         if not versions:
             raise ValueError("No eligible upstream release found")
-        documents = {v: upstream_file(gh, v, "RELEASE.md") for v in versions}
-        fallback = partial(binary_python_versions, gh)
+        documents = {}
+        fallback = partial(discover_python_versions, gh)
         domains = {}
         pinned = {(package, lane["torch"]): lane[field]
                   for lane in config["lanes"] for package, field in (("torchvision", "vision"), ("torchaudio", "audio"))
@@ -179,11 +184,12 @@ def main():
         if not rows:
             raise ValueError("Unknown bundle ID")
     # Completed bundles are immutable. A revision bump is required to rebuild.
+    releases_by_tag = {} if args.offline else {release["tag_name"]: release for release in gh.releases()}
     completed = {}
     pending = []
     for row in rows:
         if not args.offline and row["tag"] not in completed:
-            release = gh.release(row["tag"])
+            release = releases_by_tag.get(row["tag"])
             completed[row["tag"]] = gh.assets(release) if release else []
         if not bundle_complete(row, completed.get(row["tag"], [])):
             pending.append(row)

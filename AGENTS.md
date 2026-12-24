@@ -11,6 +11,9 @@ also parse and run on Python 3.6. Runtime dependency: packaging (requirements.tx
   official binary matrix. Roadmap dates are not compatibility data.
   Retrieve both files via the authenticated GitHub Contents API; anonymous
   raw.githubusercontent.com requests repeatedly returned HTTP 429 in Actions.
+  Verified Python targets for released tags are recorded in `config.json` so
+  subsequent runs can plan them even when GitHub throttles file reads. New
+  tags still use discovery; never carry over an older tag's list by default.
 - `scripts/build.py`, `linux.sh`: upstream source builds, repair and smoke tests.
 - `scripts/publish.py`: three-wheel validation, manifest-last draft publication.
 - `scripts/scheduler.py`, `optimization.json`: immediate bounded chaining,
@@ -31,7 +34,7 @@ after `windows_deadline.py` stops only its child process tree at 300 minutes.
 Do not rely on the 360-minute job timeout: it prevents safe cache persistence.
 CI checks real MSVC cache hits and Windows tree termination; manual CUDA CI also
 checks a real NVCC cache hit. Linux cold-cache timeouts are not warm-cache proof.
-For Windows torch, defer a timeout without a same-ABI seed only if Actions
+For torch, defer a timeout without a same-ABI seed only if Actions
 confirms the saved retry cache exists. Report code 124 to the scheduler and
 require an explicit published-core output before companions may run.
 Retry Git transport only for explicit transient HTTP errors; never retry a

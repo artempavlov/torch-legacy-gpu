@@ -56,6 +56,7 @@ jobs:
           docker-images: false
           swap-storage: false
       - name: Restore compiler cache
+        id: linux_cache
         if: runner.os == 'Linux' && inputs.stage == 'torch'
         uses: actions/cache/restore@v4
         with:
@@ -73,16 +74,24 @@ jobs:
           CUDA_IMAGE: ${{ matrix.image }}
           PYTHON_VERSION: ${{ matrix.python }}
           BUILD_CONTAINER: cuda-build-${{ github.run_id }}-${{ strategy.job-index }}
+          SAME_ABI_CACHE: ${{ startsWith(steps.linux_cache.outputs.cache-matched-key, format('{0}{1}-', matrix._execution.cache_prefix, matrix.python)) || startsWith(steps.linux_cache.outputs.cache-matched-key, format('{0}-', matrix.id)) }}
         run: |
           mkdir -p .tmp
           image="$CUDA_IMAGE"
           if [[ "$image" != *:* ]]; then image="nvidia/cuda:$image"; fi
           trap 'docker rm --force "$BUILD_CONTAINER" >/dev/null 2>&1 || true' EXIT
           # Leave time to persist diagnostics/cache before the 6h hosted limit.
+          code=0
           timeout --signal=TERM --kill-after=120s 320m docker run --rm --init --name "$BUILD_CONTAINER" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace" \
             --workdir /workspace --env PYTHON_VERSION --env BUILD_STAGE \
-            "$image" bash scripts/linux.sh
+            "$image" bash scripts/linux.sh || code=$?
+          if [[ "$code" == 124 && "$BUILD_STAGE" == torch && "$SAME_ABI_CACHE" == false ]] \
+            && python -c 'import json; from pathlib import Path; import sys; sys.exit(json.loads(Path(".tmp/build-exit.json").read_text())["code"] != 124)'; then
+            echo 'deferred=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
       - name: Persist Linux compiler cache even after a failed attempt
         if: always() && runner.os == 'Linux' && inputs.stage == 'torch'
         uses: actions/cache/save@v4
@@ -176,8 +185,8 @@ jobs:
         with:
           path: .tmp/ccache
           key: ${{ matrix._execution.cache_prefix }}${{ matrix.python }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Verify the deferred Windows build saved its retry cache
-        if: steps.windows.outputs.deferred == 'true'
+      - name: Verify the deferred build saved its retry cache
+        if: steps.windows.outputs.deferred == 'true' || steps.linux.outputs.deferred == 'true'
         uses: actions/cache/restore@v4
         with:
           path: .tmp/ccache
@@ -191,7 +200,7 @@ jobs:
           python-version: '3.13'
       - name: Persist verified torch checkpoint independently of companions
         id: core
-        if: success() && inputs.stage == 'torch' && steps.windows.outputs.deferred != 'true'
+        if: success() && inputs.stage == 'torch' && steps.windows.outputs.deferred != 'true' && steps.linux.outputs.deferred != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

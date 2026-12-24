@@ -10,6 +10,7 @@ import sys
 import subprocess
 import tempfile
 import unittest
+from urllib.error import HTTPError
 import zipfile
 from unittest.mock import Mock, patch
 from packaging.requirements import Requirement
@@ -21,6 +22,26 @@ import build
 from plan import binary_python_versions, compatible_domain, matrix_rows, python_versions, release_tag, stable_releases, upstream_file
 from publish import finalize, publish_bundle, validate_bundle
 from github_api import GitHub
+
+
+class GitHubReadTests(unittest.TestCase):
+    def test_rate_limited_read_waits_for_retry_after(self):
+        error = HTTPError("https://api.github.com/test", 429, "Too Many Requests",
+                          {"Retry-After": "75"}, None)
+        with patch("github_api.urllib.request.urlopen", side_effect=[error, io.BytesIO(b'{"ok":true}')]), \
+             patch("github_api.time.sleep") as sleep:
+            self.assertEqual(GitHub("test/repo").request("/test"), {"ok": True})
+        sleep.assert_called_once_with(75)
+
+    def test_read_does_not_retry_before_a_long_rate_limit_resets(self):
+        error = HTTPError("https://api.github.com/test", 403, "Forbidden",
+                          {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "2000"}, None)
+        with patch("github_api.urllib.request.urlopen", side_effect=error) as request, \
+             patch("github_api.time.time", return_value=1000), patch("github_api.time.sleep") as sleep:
+            with self.assertRaises(HTTPError):
+                GitHub("test/repo").request("/test")
+        request.assert_called_once()
+        sleep.assert_not_called()
 
 
 class UploadTests(unittest.TestCase):
@@ -125,6 +146,17 @@ class PlanningTests(unittest.TestCase):
                                    "download_url": "https://raw.githubusercontent.com/unused"}
         self.assertEqual(upstream_file(gh, "2.16.0", "RELEASE.md"), "torch\n")
         gh.request.assert_called_once_with("/repos/pytorch/pytorch/contents/RELEASE.md?ref=v2.16.0")
+
+    def test_known_release_metadata_can_be_planned_without_accessing_upstream_files(self):
+        config = json.loads((ROOT / "config.json").read_text())
+        config["lanes"] = [next(lane for lane in config["lanes"] if lane["name"] == "maxwell")]
+        versions = ["2.15.0", "2.16.0"]
+        domains = {(name, version): "1.0.0" for name in ("torchvision", "torchaudio") for version in versions}
+        fallback = Mock(side_effect=AssertionError("known tag must not fetch upstream metadata"))
+        rows = matrix_rows(config, versions, {}, domains, fallback)
+        self.assertEqual(len(rows), 30)
+        self.assertIn("maxwell-2.15.0-linux-x86_64-cp313t-r1", {row["id"] for row in rows})
+        self.assertNotIn("maxwell-2.16.0-linux-x86_64-cp313t-r1", {row["id"] for row in rows})
 
     def test_domain_actual_requirements_not_minor_arithmetic(self):
         self.assertTrue(compatible_domain({"requires_dist": ["torch>=2.14", "numpy"]}, "2.15.0"))

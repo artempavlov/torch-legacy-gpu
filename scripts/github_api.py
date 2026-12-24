@@ -1,5 +1,6 @@
 """Small GitHub API client; the build process never receives the write token."""
 import json
+from email.utils import parsedate_to_datetime
 import hashlib
 import os
 import time
@@ -8,6 +9,21 @@ import urllib.parse
 import urllib.request
 import http.client
 import shutil
+
+
+def read_retry_delay(error, attempt):
+    retry_after = error.headers.get("Retry-After")
+    if retry_after:
+        if retry_after.isdecimal():
+            return int(retry_after)
+        try:
+            return max(0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError):
+            pass
+    reset = error.headers.get("X-RateLimit-Reset", "")
+    if error.headers.get("X-RateLimit-Remaining") == "0" and reset.isdecimal():
+        return max(1, int(reset) - time.time())
+    return 60 * 2 ** attempt if error.code in (403, 429) else 2 ** (attempt + 1)
 
 
 def core_marker(spec):
@@ -56,9 +72,14 @@ class GitHub:
                     body = response.read()
                     return json.loads(body) if body else None
             except urllib.error.HTTPError as error:
-                if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                rate_limited_read = method == "GET" and error.code == 403 and (
+                    error.headers.get("Retry-After") or error.headers.get("X-RateLimit-Remaining") == "0")
+                if attempt == 3 or (not rate_limited_read and error.code not in (429, 500, 502, 503, 504)):
                     raise
-                time.sleep(2 ** (attempt + 1))
+                delay = read_retry_delay(error, attempt) if method == "GET" else 2 ** (attempt + 1)
+                if delay > 180:
+                    raise
+                time.sleep(delay)
 
     def release(self, tag):
         try:
@@ -67,14 +88,15 @@ class GitHub:
             if error.code != 404:
                 raise
             # Draft releases are not always returned by the tags endpoint.
-            for page in range(1, 11):
-                releases = self.request(f"/repos/{self.repository}/releases?per_page=100&page={page}")
-                for release in releases:
-                    if release["tag_name"] == tag:
-                        return release
-                if len(releases) < 100:
-                    return None
-            raise RuntimeError("Release pagination limit reached")
+            return next((release for release in self.releases() if release["tag_name"] == tag), None)
+
+    def releases(self):
+        for page in range(1, 11):
+            batch = self.request(f"/repos/{self.repository}/releases?per_page=100&page={page}")
+            yield from batch
+            if len(batch) < 100:
+                return
+        raise RuntimeError("Release pagination limit reached")
 
     def assets(self, release):
         result = []
